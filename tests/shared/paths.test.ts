@@ -7,6 +7,7 @@ import {
   isInside,
   isUncPath,
   outsideWorkspaceUncError,
+  samePath,
   windowsDir,
 } from '../../shared/paths';
 
@@ -157,5 +158,24 @@ describe('displayPath', () => {
 
   it.runIf(process.platform === 'win32')("keeps the caller's spelling when cases differ", () => {
     expect(displayPath('D:\\Work\\Docs\\a.md', ['d:\\work'])).toBe('Docs\\a.md');
+  });
+});
+
+describe('samePath', () => {
+  it('compares resolved paths', () => {
+    expect(samePath(path.join(proj, 'a', '..', 'b.ts'), path.join(proj, 'b.ts'))).toBe(true);
+    expect(samePath(path.join(proj, 'a.ts'), path.join(proj, 'b.ts'))).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('ignores case on Windows', () => {
+    expect(samePath('D:\\Work\\A.ts', 'd:\\work\\a.ts')).toBe(true);
+  });
+
+  it.runIf(process.platform === 'win32')('treats / and \\ alike on Windows', () => {
+    expect(samePath('C:/Work/a.ts', 'c:\\work\\A.TS')).toBe(true);
+  });
+
+  it.runIf(process.platform !== 'win32')('is case-sensitive elsewhere', () => {
+    expect(samePath('/x/A', '/x/a')).toBe(false);
   });
 });

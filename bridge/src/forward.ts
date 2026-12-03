@@ -1,9 +1,31 @@
-import { callResponseSchema, type CallRequest, type CallResponse, type WindowRecord } from '../../shared/protocol';
+import {
+  callResponseSchema,
+  type CallRequest,
+  type CallResponse,
+  type ToolName,
+  type WindowRecord,
+} from '../../shared/protocol';
 
-export const DEFAULT_TIMEOUT_MS = 5000;
+/**
+ * How long the bridge waits for a window, per tool. Layout changes run one at a time in the extension and take
+ * several VS Code commands each; open_file runs in the same queue, so it can wait behind one; closing can wait for
+ * a modal save prompt that the user answers. A call still queued when the bridge gives up is not started.
+ */
+export const TOOL_TIMEOUT_MS: Record<ToolName, number> = {
+  open_file: 30_000,
+  reveal_in_explorer: 5000,
+  list_tabs: 5000,
+  move_tabs: 30_000,
+  reorder_tabs: 30_000,
+  pin_tabs: 30_000,
+  close_tabs: 120_000,
+};
 
-/** The longest `text` / `error` taken from a window's answer; the rest is cut off so Claude's context stays small. */
-export const MAX_ANSWER_CHARS = 2000;
+/**
+ * The longest `text` / `error` taken from a window's answer; the rest is cut off so Claude's context stays small.
+ * Layouts from list_tabs and the tab tools are long (the extension already keeps them within 19 000 characters).
+ */
+export const MAX_ANSWER_CHARS = 20_000;
 
 /**
  * A window's answer. `unreachable` marks a refused connection: nothing listens on the advertised port. For a
@@ -35,11 +57,14 @@ function errorCause(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Sends one tool call to a window's extension. Every failure comes back as { ok: false } with a readable message. */
+/**
+ * Sends one tool call to a window's extension. Every failure comes back as { ok: false } with a readable message.
+ * The timeout is the tool's own (TOOL_TIMEOUT_MS) unless given.
+ */
 export async function callWindow(
   win: WindowRecord,
   req: CallRequest,
-  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  timeoutMs: number = TOOL_TIMEOUT_MS[req.tool],
 ): Promise<WindowAnswer> {
   const name = `"${win.windowName}"`;
   const timedOut: WindowAnswer = {

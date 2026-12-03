@@ -1,22 +1,31 @@
 # vscode-control
 
-Two MCP tools that let Claude Code act in the VS Code window it runs in:
+MCP tools that let Claude Code act in the VS Code window it runs in:
 
-- `open_file` — open a file beside the Claude chat (or in a given editor group) at a line, optionally selecting a
-  range; keyboard focus stays in the chat unless `focus: true` (e.g. for typing a secret).
+- `open_file` — open a text file beside the Claude chat (or in a given or a new editor group) at a line, optionally
+  selecting a range; keyboard focus stays in the chat unless `focus: true` (e.g. for typing a secret). Binary files
+  are refused.
 - `reveal_in_explorer` — show a file or folder in the Explorer side panel.
+- `list_tabs` — list the editor groups and tabs as JSON: ids, kinds, labels, paths, flags, and when each tab was
+  opened and last used.
+- `move_tabs` — move tabs to another group or to a new group on one side of a group, optionally at a position.
+- `reorder_tabs` — set the order of the tabs in one group.
+- `close_tabs` — close tabs or whole groups.
+- `pin_tabs` — pin or unpin tabs.
 
 It consists of a VS Code extension (`extension/`) and a stdio MCP bridge (`bridge/`) that Claude Code starts.
 Both are built from this repository.
 
 ## Requirements
 
-- VS Code 1.95 or newer. Local windows and Remote-SSH windows work; WSL and dev-container windows are untested. In a
-  Remote-SSH window the extension and Claude Code both run on the remote host, so install the extension there; the
-  bridge, the `claude mcp add` registration and Node.js live on the remote host too.
+- VS Code 1.147 or later (the tab tools rely on VS Code keeping its tab objects when it rebuilds its tab model).
+  Local windows and Remote-SSH windows work; WSL and dev-container windows are untested. In a Remote-SSH window the
+  extension and Claude Code both run on the remote host, so install the extension there; the bridge, the
+  `claude mcp add` registration and Node.js live on the remote host too.
 - Node.js 22.12 or newer: it runs the bridge and builds the project.
-- Claude Code, with its VS Code extension. "Beside the chat" means beside that extension's chat tab; when the chat
-  is not an editor tab, VS Code's own "beside" is used.
+- Claude Code, with its VS Code extension. "Beside the chat" means beside that extension's chat tab; when no chat
+  tab is visible (the chat is in the side bar or a terminal, or its tab is hidden behind another tab), VS Code's own
+  "beside" is used.
 - To follow the install steps below: npm, and the `code` and `claude` commands on your `PATH`.
 
 ## Platform status
@@ -29,7 +38,9 @@ walk (see Security) does not apply there, and neither does the start-time check 
 see Security): both run on Windows only.
 
 "Beside the chat" finds the chat through the Claude Code chat tab's internal view type, `claudeVSCodePanel`. That
-name is not a public interface and may change; if it does, `open_file` falls back to VS Code's own "beside".
+name is not a public interface and may change; if it does, `open_file` falls back to VS Code's own "beside", the
+`new-*` placements and `move_tabs` with a new group count from the active group instead, and `list_tabs` no longer
+marks any tab as `thisChat`.
 
 ## How it works
 
@@ -110,7 +121,7 @@ Manual checklist (after install):
 
 ## How Claude is told to use it
 
-The server instructions sent with the MCP handshake and the two tool descriptions (`bridge/src/descriptions.ts`)
+The server instructions sent with the MCP handshake and the tool descriptions (`bridge/src/descriptions.ts`)
 encode a usage policy:
 
 - **On request:** when you ask to see code or to find something, Claude opens the file or reveals it in the Explorer.
@@ -119,7 +130,64 @@ encode a usage policy:
 - **Secret entry:** Claude creates a file with a placeholder in a place that is neither committed nor synced (outside
   any cloud-synced folder, and gitignored or outside any repository), opens it with `focus: true` and the placeholder
   selected, waits until you say you are done, and never reopens that file with a selection.
-- **On its own initiative:** sparingly, at most the main file of a finished task.
+- **On its own initiative:** files sparingly, at most the main file of a finished task.
+- **Placement:** `open_file`'s `group` is `"beside"` (default: the nearest other group that does not show a Claude
+  chat, else the nearest other group, else a new group right of the chat; VS Code's own "beside" when there is no
+  visible chat tab), `"active"`, `"new-left"`, `"new-right"`, `"new-above"` or `"new-below"` (a new group on that side
+  of the chat's group, else of the active group when there is no visible chat tab), or a group number from
+  `list_tabs`.
+- **Binary files:** `open_file` refuses them (PDFs, images, archives, Office documents, and text that is not UTF-8),
+  because saving a binary file from a text editor destroys it.
+- **Tabs:** Claude rearranges tabs when you ask (group them by topic, sort them by age, split, close a group …) and
+  on its own when it helps, for example by opening a walkthrough's files in their own group and closing the tabs it
+  opened once they are no longer needed. It calls `list_tabs` first, and never closes the chat it runs in unless you
+  ask. Any other tab can be closed, Claude chats included; unsaved files still get VS Code's save prompt. On its own
+  initiative it closes only tabs it opened itself (`openedByClaude`). When `list_tabs` shows no `thisChat` (the chat
+  is not an editor tab), it rearranges tabs only when you ask, because tab operations would take the keyboard focus
+  out of the chat (see Limitations).
+
+## Tabs and groups
+
+- `list_tabs` answers with JSON: per group its number (VS Code's group numbering, in grid order) and whether it is
+  active; per tab an `id`, its `kind` (`file`, `diff`, `claude-chat`, `webview`, `notebook`, `terminal`, `custom`,
+  `other`), `label`, `path` (files), the flags that are true (`unsaved`, `pinned`, `preview`, `visible`, i.e. in front
+  in its group, `openedByClaude`, `thisChat`) and, when known, `openedAt` and `lastUsedAt`. `thisChat` marks the chat
+  tab that is probably the session's own: the most recently used Claude chat that is in front in its group. A layout
+  over about 19 000 characters is shortened: times are left out first, then tabs at the end of the biggest groups
+  (each group says `"omitted": n`), then long labels.
+- `move_tabs` moves tabs to an existing group (`{ "group": n }`) or to a new group on one side of group n
+  (`{ "newGroup": "left"|"right"|"above"|"below", "of": n }`; `of` defaults to the chat's group, else the active
+  group), optionally at a 1-based `index`; the other tabs follow the first in order. An index stays within the pinned
+  or the unpinned part of the group; without one, VS Code decides the position, normally right of the target group's
+  active tab (the layout in the answer shows it). Moving the last tab out of a group normally closes that group.
+- `reorder_tabs` puts the listed tabs of one group first, in the given order; the others keep their order after
+  them. Pinned tabs always stay in front.
+- `close_tabs` closes tabs and/or whole groups and reports the tabs that stayed open because closing was cancelled
+  (for example at VS Code's save prompt). It refuses to close a group that holds the session's own chat (`thisChat`,
+  or the chat used last when its tab is hidden behind another tab) unless that chat is also listed in `tabs`.
+  `pin_tabs` pins or unpins tabs.
+- Tabs are named by the `id` from `list_tabs` (like `t12`) or, for files, by absolute path. A path names every tab of
+  that file: its copies in other groups and its diff. `close_tabs` and `pin_tabs` act on all of them (use ids to close
+  or pin one copy); `move_tabs` and `reorder_tabs` refuse a path that matches more than one tab.
+- Ids belong to the tab object VS Code currently holds, so they can change when a tab moves. Every tab tool therefore
+  answers with a summary line and the updated layout, and Claude uses the ids from that answer. Ids count up from a
+  random number each time the extension starts, so an id from before a window reload (or from another window) names
+  no tab and the call fails with "unknown tab".
+- `openedAt` and `lastUsedAt` are recorded by the extension, not by VS Code: they start with the extension's first
+  start in that workspace (tabs that were already open have no `openedAt`), come from VS Code's tab events ("last
+  used" = became the active tab of the active group), and are kept in VS Code's workspace storage, so they survive
+  reloads and restarts. A moved tab keeps its times. Entries of tabs closed for more than 30 days are dropped, and at
+  most 1000 entries are kept.
+- The operations use VS Code's built-in layout commands (focus a group, move the active editor, new group left/right/
+  above/below, pin, unpin). When an operation changed the active tab, it then returns keyboard focus to the tab that
+  had it, normally the chat; when the chat is not an editor tab (side bar or terminal), operations that bring tabs to
+  the front leave the keyboard focus in the editor area, and you click back into the chat. Tabs other than
+  plain file tabs (a chat, a diff, a notebook, a terminal, a webview …) are brought to the front through the group's
+  focus command, which exists for groups 1–8 only, so such tabs in a group beyond the 8th can be handled only when
+  that group is the last one. Plain file tabs work in any group, unless VS Code cannot load the file (over 50 MB, or
+  deleted meanwhile): then they are handled like the other tabs.
+- "Nearest group" follows VS Code's group numbering, which is grid order, not screen distance: in a 2×2 grid the
+  group picked next to the chat can be the diagonal one. Pass a group number to choose exactly.
 
 ## Security
 
@@ -131,9 +199,14 @@ encode a usage policy:
   macOS and Linux the directory is created with mode 0700 and the files with 0600; on Windows the user-profile ACL
   protects them. The extension deletes its file when the window closes, and the bridge deletes the files of dead
   processes.
-- **Two fixed operations.** The server accepts only `open_file` and `reveal_in_explorer`, with strictly validated
-  arguments. The extension executes no command line and starts no process; the only VS Code commands it invokes are
-  `revealInExplorer` and `workbench.action.focusActiveEditorGroup`.
+- **Fixed operations.** The server accepts only these seven tools (`open_file`, `reveal_in_explorer`, `list_tabs`,
+  `move_tabs`, `reorder_tabs`, `close_tabs`, `pin_tabs`), with strictly validated arguments. The extension executes
+  no command line and starts no process. Internally it runs a fixed list of VS Code layout commands (reveal in the
+  Explorer, focus a group, new group left/right/above/below, move the active editor, open the editor at an index, pin,
+  unpin), never one chosen by the caller.
+- **Closing tabs.** `close_tabs` can discard unsaved work only through VS Code's own save prompt, which you answer;
+  a cancelled prompt keeps the tab open. `list_tabs` names every open tab of the window (label and, for files, path),
+  never its content.
 - **`open_file` accepts any absolute path, on purpose.** The secret-entry flow needs files outside the workspace,
   and the only caller is your own Claude session, which can normally read those files anyway. The tool returns a
   one-line status (what was opened, where, in which window), never file content. `reveal_in_explorer` is limited to
@@ -168,6 +241,11 @@ encode a usage policy:
   window. Check the Extensions view, then the Output panel → "vscode-control" (first line: extension version,
   listening port and discovery file).
 - "Token rejected": reload that window.
+- "did not answer within … s (the action may still complete)": the bridge waits 5 s for `reveal_in_explorer` and
+  `list_tabs`, 30 s for `open_file`, `move_tabs`, `reorder_tabs` and `pin_tabs`, and 120 s for `close_tabs`, whose
+  save prompt waits for you. Layout changes and `open_file` run one at a time, so a call can also wait for the one
+  before it. A call that is still waiting for its turn when the bridge gives up is not started; one that has started
+  runs to its end. Check the result with `list_tabs`.
 - "Could not reach" the session's own window: the extension there is not answering; reload that window (this also
   restarts the Claude sessions running in it).
 - Wrong window: look at the `[window chosen by …]` suffix; the discovery files in `~/.vscode-control/windows/`
@@ -191,11 +269,19 @@ encode a usage policy:
 
 ## Limitations
 
-- `open_file` opens text only: binary files and files over 50 MB fail with a clear message.
+- `open_file` refuses binary files: known binary extensions, or a PDF signature, NUL bytes or non-UTF-8 content in the
+  first 8 KB (Latin-1 text included, because a UTF-8 editor would damage it). Files over 50 MB fail with VS Code's
+  message.
 - `reveal_in_explorer` works only inside the window's workspace folders, and cannot show items hidden by
   `files.exclude` or `explorer.excludeGitIgnore`.
 - After a reveal without `focus`, focus goes back to the active editor group: the chat only when the chat is an
   editor tab.
+- With `focus: false` (the default), `open_file` gives the keyboard focus back to the chat when the chat is an editor
+  tab (VS Code's `preserveFocus` alone loses it when the target group shows a chat or another webview); when the chat
+  is in the side bar or a terminal, it is left as VS Code leaves it. Opening in the chat's own group covers the chat
+  with the file, and the focus is not restored there.
+- When the chat is not an editor tab (side bar or terminal), tab operations that bring tabs to the front (moving,
+  reordering, pinning, a new group) leave the keyboard focus in the editor area; click back into the chat.
 - Secrets: Claude Code shares the editor's selected text with the chat. After typing a secret, never select it, and
   Claude must never reopen that file with a selection.
 - Secrets: VS Code's Local History (on Windows `%APPDATA%\Code\User\History`, elsewhere the equivalent folder in

@@ -1,9 +1,9 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
-import { callWindow } from '../../bridge/src/forward';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { callWindow, TOOL_TIMEOUT_MS } from '../../bridge/src/forward';
 import { startServer, type RunningServer } from '../../extension/src/server';
-import type { WindowRecord } from '../../shared/protocol';
+import { TOOL_NAMES, type WindowRecord } from '../../shared/protocol';
 
 const TOKEN = 'k'.repeat(64);
 const win = (port: number, token = TOKEN): WindowRecord => ({
@@ -29,6 +29,27 @@ afterEach(async () => {
 });
 
 const TRUNCATED = '… (truncated)';
+
+describe('TOOL_TIMEOUT_MS', () => {
+  it('has a timeout for every tool', () => {
+    expect(Object.keys(TOOL_TIMEOUT_MS).sort()).toEqual([...TOOL_NAMES].sort());
+    for (const tool of TOOL_NAMES) expect(TOOL_TIMEOUT_MS[tool], tool).toBeGreaterThan(0);
+  });
+
+  it('gives quick tools 5 s, layout changes and open_file (queued behind them) 30 s, close_tabs the longest (a save prompt is modal)', () => {
+    expect(TOOL_TIMEOUT_MS).toEqual({
+      open_file: 30_000,
+      reveal_in_explorer: 5000,
+      list_tabs: 5000,
+      move_tabs: 30_000,
+      reorder_tabs: 30_000,
+      pin_tabs: 30_000,
+      close_tabs: 120_000,
+    });
+    const longest = Math.max(...Object.values(TOOL_TIMEOUT_MS));
+    expect(Object.entries(TOOL_TIMEOUT_MS).filter(([, ms]) => ms === longest).map(([tool]) => tool)).toEqual(['close_tabs']);
+  });
+});
 
 describe('callWindow', () => {
   it("returns the window's answer", async () => {
@@ -86,6 +107,19 @@ describe('callWindow', () => {
     });
   });
 
+  it("uses the tool's own timeout when none is given", async () => {
+    server = await startServer(TOKEN, async () => ({ ok: true, text: '' }));
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      await callWindow(win(server.port), { tool: 'close_tabs', args: { groups: [2] } });
+      await callWindow(win(server.port), { tool: 'move_tabs', args: {} });
+      await callWindow(win(server.port), { tool: 'open_file', args: {} }, 200);
+      expect(timeout.mock.calls).toEqual([[120_000], [30_000], [200]]);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('reports a timeout, not "without JSON", when the body stalls after the headers', async () => {
     const port = await rawServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -97,23 +131,23 @@ describe('callWindow', () => {
   });
 
   it('truncates a long text from the window', async () => {
-    server = await startServer(TOKEN, async () => ({ ok: true, text: 'a'.repeat(5000) }));
+    server = await startServer(TOKEN, async () => ({ ok: true, text: 'a'.repeat(25000) }));
     expect(await callWindow(win(server.port), { tool: 'open_file', args: {} })).toEqual({
-      ok: true, text: 'a'.repeat(2000) + TRUNCATED,
+      ok: true, text: 'a'.repeat(20000) + TRUNCATED,
     });
   });
 
   it('truncates a long error from the window', async () => {
-    server = await startServer(TOKEN, async () => ({ ok: false, error: 'e'.repeat(5000) }));
+    server = await startServer(TOKEN, async () => ({ ok: false, error: 'e'.repeat(25000) }));
     expect(await callWindow(win(server.port), { tool: 'open_file', args: {} })).toEqual({
-      ok: false, error: 'e'.repeat(2000) + TRUNCATED,
+      ok: false, error: 'e'.repeat(20000) + TRUNCATED,
     });
   });
 
-  it('leaves a text of exactly 2000 characters alone', async () => {
-    server = await startServer(TOKEN, async () => ({ ok: true, text: 'a'.repeat(2000) }));
+  it('leaves a text of exactly 20000 characters alone', async () => {
+    server = await startServer(TOKEN, async () => ({ ok: true, text: 'a'.repeat(20000) }));
     expect(await callWindow(win(server.port), { tool: 'open_file', args: {} })).toEqual({
-      ok: true, text: 'a'.repeat(2000),
+      ok: true, text: 'a'.repeat(20000),
     });
   });
 

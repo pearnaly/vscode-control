@@ -2,12 +2,22 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  TAB_ID,
+  TOOL_ARGS,
+  TOOL_NAMES,
   callRequestSchema,
   callResponseSchema,
+  closeTabsArgs,
+  closeTabsObject,
+  closeTabsShape,
   formatZodError,
+  listTabsArgs,
+  moveTabsArgs,
   openFileArgs,
   openFileObject,
   openFileShape,
+  pinTabsArgs,
+  reorderTabsArgs,
   revealArgs,
   windowRecordSchema,
 } from '../../shared/protocol';
@@ -38,7 +48,9 @@ describe('openFileArgs', () => {
 
   // 1e21 and 2**53 fail both the safe-integer check and max(9); the message must still appear exactly once.
   it.each([0, 10, 'left', 1.5, 1e21, 2 ** 53])('rejects group %s with one readable message', (group) => {
-    expect(errorText({ path: file, group })).toBe('group: must be "beside", "active" or an integer 1-9');
+    expect(errorText({ path: file, group })).toBe(
+      'group: must be "beside", "active", "new-left", "new-right", "new-above", "new-below" or an integer 1-9',
+    );
   });
 
   it('rejects a relative path', () => {
@@ -91,6 +103,113 @@ describe('openFileArgs', () => {
 
   it('rejects unknown keys', () => {
     expect(openFileArgs.safeParse({ path: file, lines: 3 }).success).toBe(false);
+  });
+});
+
+describe('open_file group placements', () => {
+  it.each(['new-left', 'new-right', 'new-above', 'new-below'])('accepts %s', (group) => {
+    expect(openFileArgs.safeParse({ path: file, group }).success).toBe(true);
+  });
+});
+
+describe('tab tools', () => {
+  it('list_tabs takes no arguments', () => {
+    expect(listTabsArgs.safeParse({}).success).toBe(true);
+    expect(listTabsArgs.safeParse({ x: 1 }).success).toBe(false);
+  });
+
+  it('accepts tab ids and absolute paths as references, nothing else', () => {
+    expect(pinTabsArgs.safeParse({ tabs: ['t1', file], pinned: true }).success).toBe(true);
+    // Ids start at a random base per activation (6 digits, 7 after many tabs).
+    expect(pinTabsArgs.safeParse({ tabs: ['t482913', 't1000004'], pinned: true }).success).toBe(true);
+    expect(TAB_ID.test('t482913')).toBe(true);
+    const r = pinTabsArgs.safeParse({ tabs: ['a.ts'], pinned: true });
+    expect(r.success).toBe(false);
+    if (!r.success) {
+      const hint = process.platform === 'win32'
+        ? 'an absolute Windows path like C:\\dir\\file (not /c/dir/file)'
+        : 'an absolute file path';
+      expect(formatZodError(r.error)).toBe(`tabs.0: must be a tab id from list_tabs (like "t12") or ${hint}`);
+    }
+  });
+
+  it('move_tabs goes to an existing group or a new one', () => {
+    expect(moveTabsArgs.safeParse({ tabs: ['t1'], to: { group: 2 } }).success).toBe(true);
+    expect(moveTabsArgs.safeParse({ tabs: ['t1'], to: { newGroup: 'left', of: 2 }, index: 1 }).success).toBe(true);
+    expect(moveTabsArgs.safeParse({ tabs: ['t1'], to: { newGroup: 'left' } }).success).toBe(true);
+    expect(moveTabsArgs.safeParse({ tabs: ['t1'], to: { group: 10 } }).success).toBe(false);
+    expect(moveTabsArgs.safeParse({ tabs: ['t1'], to: { newGroup: 'middle' } }).success).toBe(false);
+    expect(moveTabsArgs.safeParse({ tabs: [], to: { group: 1 } }).success).toBe(false);
+    expect(moveTabsArgs.safeParse({ tabs: ['t1'], to: { group: 1 }, index: 0 }).success).toBe(false);
+  });
+
+  it('move_tabs reports a bad destination in one readable message', () => {
+    const TO_MESSAGE = 'must be { group: 1-9 } or { newGroup: "left" | "right" | "above" | "below", of?: 1-9 }';
+    const r = moveTabsArgs.safeParse({ tabs: ['t1'], to: { newGroup: 'middle' } });
+    expect(r.success).toBe(false);
+    if (!r.success) expect(formatZodError(r.error)).toBe(`to: ${TO_MESSAGE}`);
+    // A group number beyond 9 fails within its branch, with the group-number message.
+    const GROUP_INDEX_MESSAGE = 'must be a group number 1-9 (as in list_tabs; groups after the 9th cannot be named by number)';
+    for (const [to, field] of [[{ group: 10 }, 'to.group'], [{ newGroup: 'left', of: 10 }, 'to.of']] as const) {
+      const beyond = moveTabsArgs.safeParse({ tabs: ['t1'], to });
+      expect(beyond.success).toBe(false);
+      if (!beyond.success) expect(formatZodError(beyond.error)).toBe(`${field}: ${GROUP_INDEX_MESSAGE}`);
+    }
+    expect(moveTabsArgs.safeParse({ tabs: ['t1'], to: { group: 1, newGroup: 'left' } }).success).toBe(false);
+    expect(moveTabsArgs.safeParse({ tabs: ['t1'], to: { group: '2' } }).success).toBe(false);
+  });
+
+  it('enforces the list limits', () => {
+    const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `t${i + 1}`);
+    expect(moveTabsArgs.safeParse({ tabs: ids(50), to: { group: 1 } }).success).toBe(true);
+    expect(moveTabsArgs.safeParse({ tabs: ids(51), to: { group: 1 } }).success).toBe(false);
+    expect(closeTabsArgs.safeParse({ groups: [1, 2, 3, 4, 5, 6, 7, 8, 9] }).success).toBe(true);
+    expect(closeTabsArgs.safeParse({ groups: [1, 2, 3, 4, 5, 6, 7, 8, 9, 9] }).success).toBe(false);
+  });
+
+  it('pin_tabs needs pinned', () => {
+    expect(pinTabsArgs.safeParse({ tabs: ['t1'] }).success).toBe(false);
+    expect(pinTabsArgs.safeParse({ tabs: ['t1'], pinned: false }).success).toBe(true);
+  });
+
+  it('reorder_tabs rejects a bad reference', () => {
+    expect(reorderTabsArgs.safeParse({ group: 1, order: ['t1', 'a.ts'] }).success).toBe(false);
+  });
+
+  it('closeTabsObject is a strict object over closeTabsShape that the MCP SDK can register', () => {
+    expect(Object.keys(closeTabsObject.shape)).toEqual(Object.keys(closeTabsShape));
+    expect(closeTabsObject.safeParse({}).success).toBe(true);
+    expect(closeTabsObject.safeParse({ tabs: ['t1'], extra: 1 }).success).toBe(false);
+  });
+
+  it('says that groups after the 9th cannot be named by number', () => {
+    const GROUP_INDEX_MESSAGE = 'must be a group number 1-9 (as in list_tabs; groups after the 9th cannot be named by number)';
+    const reorder = reorderTabsArgs.safeParse({ group: 10, order: ['t1'] });
+    expect(reorder.success).toBe(false);
+    if (!reorder.success) expect(formatZodError(reorder.error)).toBe(`group: ${GROUP_INDEX_MESSAGE}`);
+    const close = closeTabsArgs.safeParse({ groups: [2, 0] });
+    expect(close.success).toBe(false);
+    if (!close.success) expect(formatZodError(close.error)).toBe(`groups.1: ${GROUP_INDEX_MESSAGE}`);
+    const fraction = closeTabsArgs.safeParse({ groups: [1.5] });
+    expect(fraction.success).toBe(false);
+    if (!fraction.success) expect(formatZodError(fraction.error)).toBe(`groups.0: ${GROUP_INDEX_MESSAGE}`);
+  });
+
+  it('reorder_tabs needs a group and an order', () => {
+    expect(reorderTabsArgs.safeParse({ group: 1, order: ['t2', 't1'] }).success).toBe(true);
+    expect(reorderTabsArgs.safeParse({ group: 1, order: [] }).success).toBe(false);
+  });
+
+  it('close_tabs needs tabs or groups', () => {
+    expect(closeTabsArgs.safeParse({ tabs: ['t1'] }).success).toBe(true);
+    expect(closeTabsArgs.safeParse({ groups: [2] }).success).toBe(true);
+    const r = closeTabsArgs.safeParse({});
+    expect(r.success).toBe(false);
+    if (!r.success) expect(formatZodError(r.error)).toBe('arguments: give tabs and/or groups to close');
+  });
+
+  it('has an argument schema for every tool', () => {
+    expect(Object.keys(TOOL_ARGS).sort()).toEqual([...TOOL_NAMES].sort());
   });
 });
 
@@ -201,7 +320,7 @@ describe('windowRecordSchema', () => {
 describe('formatZodError', () => {
   it('joins several issues with "; "', () => {
     expect(errorText({ path: file, line: 0, group: 'left' })).toBe(
-      'line: Too small: expected number to be >=1; group: must be "beside", "active" or an integer 1-9',
+      'line: Too small: expected number to be >=1; group: must be "beside", "active", "new-left", "new-right", "new-above", "new-below" or an integer 1-9',
     );
   });
 

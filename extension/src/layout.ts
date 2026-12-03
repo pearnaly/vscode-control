@@ -1,4 +1,4 @@
-import type { OpenFileArgs } from '../../shared/protocol';
+import type { NEW_GROUP_PLACEMENTS, OpenFileArgs } from '../../shared/protocol';
 
 /** View type of the Claude Code chat editor tab (VS Code may prefix it with "mainThreadWebview-"). */
 export const CLAUDE_CHAT_VIEW_TYPE = 'claudeVSCodePanel';
@@ -14,7 +14,20 @@ export interface GroupInfo {
   tabs: TabInfo[];
 }
 
-export type Target = { kind: 'column'; column: number } | { kind: 'active' } | { kind: 'beside' };
+export type Direction = 'left' | 'right' | 'above' | 'below';
+export type Target =
+  | { kind: 'column'; column: number }
+  | { kind: 'active' }
+  | { kind: 'beside' }
+  | { kind: 'new'; direction: Direction; of: number | undefined };
+
+const NEW_PLACEMENT: Record<(typeof NEW_GROUP_PLACEMENTS)[number], Direction> = {
+  'new-left': 'left',
+  'new-right': 'right',
+  'new-above': 'above',
+  'new-below': 'below',
+};
+
 export type GroupArg = NonNullable<OpenFileArgs['group']>;
 
 export function isClaudeChatViewType(viewType: string): boolean {
@@ -24,36 +37,33 @@ export function isClaudeChatViewType(viewType: string): boolean {
 /** True when the group's visible tab is a Claude chat, i.e. opening a file there would cover it. */
 const showsChat = (g: GroupInfo): boolean => g.tabs.some((t) => t.isActive && t.isClaudeChat);
 
-/**
- * View column of the group holding the Claude chat. A group that shows the chat wins (the active
- * one first); otherwise the active group among those with a hidden chat tab, else the first of them.
- */
-export function findChatColumn(groups: readonly GroupInfo[]): number | undefined {
-  const withChat = groups.filter((g) => g.tabs.some((t) => t.isClaudeChat));
-  const visible = withChat.filter(showsChat);
-  const pick =
-    visible.find((g) => g.isActive) ?? visible[0] ?? withChat.find((g) => g.isActive) ?? withChat[0];
-  return pick?.viewColumn;
+/** The view column nearest to `chat`; the later one on a tie (view columns follow VS Code's grid order). */
+function nearest(columns: readonly number[], chat: number): number | undefined {
+  return [...columns].sort((a, b) => Math.abs(a - chat) - Math.abs(b - chat) || b - a)[0];
 }
 
 /**
- * Where open_file opens. "beside" = next to the Claude chat, never in a group that is showing a
- * Claude chat: the nearest other group by view-column distance, the later column on a tie (view
- * columns follow VS Code's grid order, which is not necessarily left to right); else a new group
- * after the last one. VS Code's own "beside" when the chat is not an editor tab, or when that
- * new group would be beyond 9.
+ * Where open_file opens.
+ * - A number: that group. "active": the active group.
+ * - "new-left" … "new-below": a new group on that side of the chat's group, else (no visible chat tab) of the
+ *   active group (of: undefined).
+ * - "beside": the nearest other group not showing a Claude chat; else the nearest other group (a group showing
+ *   another chat is reused rather than creating one); only when the chat is alone, a new group right of it.
+ *   VS Code's own Beside when there is no visible chat tab.
+ *
+ * `chat` is the chat's group: open_file passes list_tabs' thisChat group, so both agree on which chat it is. null,
+ * or a number that is not a group in `groups`: there is no visible chat tab.
  */
-export function resolveTarget(group: GroupArg, groups: readonly GroupInfo[]): Target {
+export function resolveTarget(group: GroupArg, groups: readonly GroupInfo[], chat: number | null): Target {
   if (typeof group === 'number') return { kind: 'column', column: group };
   if (group === 'active') return { kind: 'active' };
-  const chat = findChatColumn(groups);
-  if (chat === undefined) return { kind: 'beside' };
-  const nearest = groups
-    .filter((g) => g.viewColumn !== chat && !showsChat(g))
-    .map((g) => g.viewColumn)
-    .sort((a, b) => Math.abs(a - chat) - Math.abs(b - chat) || b - a)[0];
-  if (nearest !== undefined) return { kind: 'column', column: nearest };
-  // VS Code creates group max+1 after the last group in grid order, which can be away from the chat.
-  const next = Math.max(...groups.map((g) => g.viewColumn)) + 1;
-  return next <= 9 ? { kind: 'column', column: next } : { kind: 'beside' };
+  const chatColumn = chat !== null && groups.some((g) => g.viewColumn === chat) ? chat : undefined;
+  if (group !== 'beside') return { kind: 'new', direction: NEW_PLACEMENT[group], of: chatColumn };
+  if (chatColumn === undefined) return { kind: 'beside' };
+  const others = groups.filter((g) => g.viewColumn !== chatColumn);
+  const free = nearest(others.filter((g) => !showsChat(g)).map((g) => g.viewColumn), chatColumn);
+  if (free !== undefined) return { kind: 'column', column: free };
+  const any = nearest(others.map((g) => g.viewColumn), chatColumn);
+  if (any !== undefined) return { kind: 'column', column: any };
+  return { kind: 'new', direction: 'right', of: chatColumn };
 }

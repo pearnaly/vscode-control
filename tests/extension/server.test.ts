@@ -186,6 +186,46 @@ describe('startServer', () => {
     expect(await aborted).toBe('aborted');
   });
 
+  it('gives the handler a signal that fires when the client disconnects before the answer', async () => {
+    let received!: (signal: AbortSignal) => void;
+    const handlerSignal = new Promise<AbortSignal>((resolve) => {
+      received = resolve;
+    });
+    server = await startServer(TOKEN, (_req, signal) => {
+      received(signal);
+      return new Promise<never>(() => {}); // never answers
+    });
+    const client = new AbortController();
+    const call = fetch(`http://127.0.0.1:${server.port}/call`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ tool: 'move_tabs', args: {} }),
+      signal: client.signal,
+    }).catch(() => 'aborted');
+    const signal = await handlerSignal;
+    expect(signal.aborted).toBe(false);
+    const fired = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+    client.abort(); // the bridge gave up (its timeout)
+    expect(await call).toBe('aborted');
+    await fired;
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('leaves the signal alone once the answer is sent, also when the connection closes afterwards', async () => {
+    let seen: AbortSignal | undefined;
+    const running = await startServer(TOKEN, async (_req, signal) => {
+      seen = signal;
+      return { ok: true, text: 'done' };
+    });
+    server = running;
+    expect(await send(running.port, { body: JSON.stringify({ tool: 'list_tabs' }) })).toEqual({
+      status: 200, body: { ok: true, text: 'done' },
+    });
+    server = undefined;
+    await running.close(); // closes the kept-alive connection
+    expect(seen?.aborted).toBe(false);
+  });
+
   it('rejects a token shorter than 32 characters before listening', async () => {
     await expect(startServer('short', async () => ({ ok: true, text: '' }))).rejects.toThrow(
       'token must be at least 32 characters',

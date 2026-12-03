@@ -5,6 +5,9 @@ import { dispatch } from './dispatch';
 import { Registry } from './registry';
 import { startServer } from './server';
 import { chooseStartedAt } from './startedAt';
+import { AgeStore } from './tabs/ageStore';
+import { AGES_STATE_KEY, TabRegistry } from './tabs/tabRegistry';
+import { TabTools } from './tabs/tools';
 import { windowName, workspaceFolderPaths } from './windowInfo';
 
 let cleanup: (() => Promise<void>) | undefined;
@@ -20,10 +23,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const log = vscode.window.createOutputChannel('vscode-control');
   context.subscriptions.push(log);
 
+  const tabRegistry = new TabRegistry(
+    new AgeStore(context.workspaceState.get(AGES_STATE_KEY)),
+    (data) => context.workspaceState.update(AGES_STATE_KEY, data),
+    (line) => log.appendLine(line),
+  );
+  context.subscriptions.push(tabRegistry);
+  const tabTools = new TabTools(tabRegistry);
+
   const token = randomBytes(32).toString('hex');
   const server = await startServer(
     token,
-    (req) => dispatch(req, log),
+    (req, signal) => dispatch(req, { log, registry: tabRegistry, tabs: tabTools }, signal),
     (e) => log.appendLine(`server error: ${e instanceof Error ? e.message : String(e)}`),
   );
   // process.pid is this window's extension host: the ancestor the bridge looks for.

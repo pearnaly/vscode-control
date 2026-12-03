@@ -1,8 +1,8 @@
 {
   "name": "vscode-control",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Lets Claude Code open files and reveal them in the Explorer of the VS Code window it runs in",
+  "description": "Lets Claude Code open files, reveal them in the Explorer and manage the tabs and groups of the VS Code window it runs in",
   "author": "Paul-Émile Arnaly <pearnaly@gmail.com>",
   "license": "MIT",
   "repository": {

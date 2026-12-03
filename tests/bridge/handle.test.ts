@@ -77,6 +77,15 @@ describe('handleTool', () => {
     );
   });
 
+  it('validates every tool with its own schema', async () => {
+    const deps = makeDeps();
+    expect((await handleTool('list_tabs', {}, deps)).isError).toBeFalsy();
+    const r = await handleTool('close_tabs', {}, deps);
+    expect(r.isError).toBe(true);
+    expect(text(r)).toBe('Invalid arguments: arguments: give tabs and/or groups to close');
+    expect(deps.calls.map((c) => c.req.tool)).toEqual(['list_tabs']);
+  });
+
   it('rejects invalid arguments without calling a window', async () => {
     const deps = makeDeps();
     const r = await handleTool('open_file', { path: file, endLine: 2 }, deps);

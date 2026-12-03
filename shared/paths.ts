@@ -19,6 +19,11 @@ export function isInside(child: string, parent: string): boolean {
   return c.startsWith(p.endsWith(path.sep) ? p : p + path.sep);
 }
 
+/** True when `a` and `b` name the same file (resolved; case-insensitive on Windows). */
+export function samePath(a: string, b: string): boolean {
+  return comparable(a) === comparable(b);
+}
+
 /** The longest folder in `folders` that contains `p`, or undefined. */
 export function containingFolder(p: string, folders: readonly string[]): string | undefined {
   let best: string | undefined;

@@ -1,8 +1,8 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { ZodType } from 'zod';
 import {
   formatZodError,
-  openFileArgs,
-  revealArgs,
+  TOOL_ARGS,
   type CallRequest,
   type ToolName,
   type WindowRecord,
@@ -43,7 +43,9 @@ function result(text: string, isError = false): CallToolResult {
 
 /** Validates the arguments, picks the window, forwards the call and turns the answer into an MCP result. */
 export async function handleTool(tool: ToolName, rawArgs: unknown, deps: HandleDeps): Promise<CallToolResult> {
-  const parsed = tool === 'open_file' ? openFileArgs.safeParse(rawArgs) : revealArgs.safeParse(rawArgs);
+  // Widened to one schema type: calling safeParse on the union of seven schema types does not type-check.
+  const schema: ZodType = TOOL_ARGS[tool];
+  const parsed = schema.safeParse(rawArgs ?? {});
   if (!parsed.success) return result(`Invalid arguments: ${formatZodError(parsed.error)}`, true);
 
   let windows: WindowRecord[];

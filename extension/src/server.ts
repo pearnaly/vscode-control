@@ -3,7 +3,11 @@ import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { callRequestSchema, formatZodError, type CallRequest, type CallResponse } from '../../shared/protocol';
 
-export type CallHandler = (req: CallRequest) => Promise<CallResponse>;
+/**
+ * Handles one call. `signal` fires when the caller disconnects before the answer is sent (the bridge timed out):
+ * a queued operation is then not started (see tabs/queue.ts).
+ */
+export type CallHandler = (req: CallRequest, signal: AbortSignal) => Promise<CallResponse>;
 
 export interface RunningServer {
   port: number;
@@ -70,8 +74,13 @@ async function route(
   }
   const parsed = callRequestSchema.safeParse(json);
   if (!parsed.success) return send(400, { ok: false, error: `Bad request: ${formatZodError(parsed.error)}` });
+  // 'close' also follows a complete answer; only a connection that closes before the answer means the caller left.
+  const caller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) caller.abort();
+  });
   try {
-    send(200, await handle(parsed.data));
+    send(200, await handle(parsed.data, caller.signal));
   } catch (e) {
     send(500, { ok: false, error: e instanceof Error ? e.message : String(e) });
   }

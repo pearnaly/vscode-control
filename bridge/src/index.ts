@@ -23,7 +23,7 @@ const deps: HandleDeps = {
   snapshot,
   selfPid: process.pid,
   cwd: process.cwd(),
-  callWindow: (win, req) => callWindow(win, req),
+  callWindow: (win, req) => callWindow(win, req), // with the tool's own timeout (TOOL_TIMEOUT_MS)
   // Deletes the file only if it still holds the token that was judged (a new window may have reused the pid).
   forgetWindow: (win) => forgetWindow(windowsDir(), win.pid, win.token),
   log: (line) => {

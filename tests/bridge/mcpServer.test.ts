@@ -41,11 +41,58 @@ async function connect(): Promise<{ client: Client; calls: CallRequest[] }> {
 }
 
 describe('buildServer', () => {
-  it('lists both tools with their descriptions', async () => {
+  it('lists all seven tools with their descriptions', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['open_file', 'reveal_in_explorer']);
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      'close_tabs',
+      'list_tabs',
+      'move_tabs',
+      'open_file',
+      'pin_tabs',
+      'reorder_tabs',
+      'reveal_in_explorer',
+    ]);
     expect(tools.find((t) => t.name === 'open_file')?.description).toContain('walkthrough');
+  });
+
+  it('states the tab policy in the descriptions', async () => {
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const description = (name: string): string => tools.find((t) => t.name === name)?.description ?? '';
+    // Anything may be closed, chats included; VS Code's save prompt applies; never the chat Claude runs in.
+    expect(description('close_tabs')).toContain('Any tab can be closed, Claude chats included');
+    expect(description('close_tabs')).toContain('never close the chat you are running in (thisChat) unless the user asks');
+    expect(description('close_tabs')).toContain('VS Code ask the user to save');
+    // Ids can change after a move: use the layout in the answer.
+    expect(description('list_tabs')).toContain('Ids can change when tabs move; every tab tool answers with the updated layout');
+    expect(description('move_tabs')).toContain('Answers with the updated layout');
+    // Binary files are refused, and the new placements are described.
+    expect(description('open_file')).toContain('binary files are refused');
+    expect(description('open_file')).toContain('"new-left"/"new-right"/"new-above"/"new-below"');
+    // The fallbacks apply when no chat tab is visible (thisChat), not only when there is none at all.
+    expect(description('open_file')).toContain('VS Code\'s own "beside" when there is no visible chat tab');
+    expect(description('open_file')).toContain('(of the active group when there is no visible chat tab)');
+    expect(description('open_file')).not.toMatch(/no chat tab/);
+    // The close guard also covers a hidden chat.
+    expect(description('close_tabs')).toContain('(or the chat used last, when it is hidden behind another tab)');
+  });
+
+  it('says that a path names every copy for close_tabs and pin_tabs', async () => {
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const tool = (name: string) => tools.find((t) => t.name === name);
+    const tabsField = (name: string): string =>
+      (tool(name)?.inputSchema.properties as { tabs?: { description?: string } } | undefined)?.tabs?.description ?? '';
+    expect(tool('close_tabs')?.description).toContain(
+      'A path closes every tab of that file (copies in other groups, its diff); use tab ids to close one copy.',
+    );
+    expect(tool('pin_tabs')?.description).toContain(
+      'A path pins every tab of that file (copies in other groups, its diff); use tab ids to pin one copy.',
+    );
+    expect(tabsField('close_tabs')).toContain('A path names every tab of that file (copies in other groups, its diff); use tab ids to close one copy only.');
+    expect(tabsField('pin_tabs')).toContain('use tab ids to pin or unpin one copy only.');
+    expect(tabsField('move_tabs')).not.toContain('every tab of that file');
   });
 
   it('describes the secret flow with a safe file location and the reveal focus honestly', async () => {
@@ -67,15 +114,23 @@ describe('buildServer', () => {
     const { client } = await connect();
     expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
     expect(SERVER_INSTRUCTIONS).toContain('open_file');
+    expect(SERVER_INSTRUCTIONS).toContain('list_tabs');
+    expect(SERVER_INSTRUCTIONS).toContain('Never close the chat you run in');
+    expect(SERVER_INSTRUCTIONS).toContain('Claude chats included');
+    expect(SERVER_INSTRUCTIONS).toContain('ids change when tabs move');
+    expect(SERVER_INSTRUCTIONS).toContain('open_file refuses binary files');
+    // Tab operations leave the keyboard focus in the editor area when the chat is in the side bar or a terminal.
+    expect(SERVER_INSTRUCTIONS).toContain('If list_tabs shows no thisChat (the chat is not an editor tab), rearrange tabs only on request.');
+    expect(SERVER_INSTRUCTIONS).toContain('and on your own when it helps');
     expect(SERVER_INSTRUCTIONS).toContain(
       'or to let the user type a secret into a file that is neither committed nor synced (focus true, placeholder selected; wait for "done"; never reopen it with a selection)',
     );
   });
 
-  it('publishes strict input schemas (additionalProperties: false) for both tools', async () => {
+  it('publishes strict input schemas (additionalProperties: false) for every tool', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(2);
+    expect(tools).toHaveLength(7);
     for (const tool of tools) {
       expect(tool.inputSchema.additionalProperties, tool.name).toBe(false);
     }
@@ -88,9 +143,24 @@ describe('buildServer', () => {
     expect(calls).toEqual([{ tool: 'open_file', args: { path: file, line: 2 } }]);
   });
 
+  it('forwards the tab tools and applies the cross-field rule of close_tabs', async () => {
+    const { client, calls } = await connect();
+    expect((await client.callTool({ name: 'list_tabs', arguments: {} })).isError).toBeFalsy();
+    const move = { tabs: ['t1', file], to: { newGroup: 'right', of: 2 }, index: 1 };
+    expect((await client.callTool({ name: 'move_tabs', arguments: move })).isError).toBeFalsy();
+    const close = await client.callTool({ name: 'close_tabs', arguments: {} });
+    expect(close.isError).toBe(true);
+    expect(JSON.stringify(close.content)).toContain('give tabs and/or groups to close');
+    expect(calls).toEqual([
+      { tool: 'list_tabs', args: {} },
+      { tool: 'move_tabs', args: move },
+    ]);
+  });
+
   it.each([
     ['open_file', { path: file, lines: 3 }],
     ['reveal_in_explorer', { path: file, focused: true }],
+    ['move_tabs', { tabs: ['t1'], to: { group: 1 }, extra: 1 }],
   ])('%s rejects unknown keys instead of dropping them', async (name, args) => {
     const { client, calls } = await connect();
     // Depending on the SDK version a validation failure is an isError result or a rejected call; both count.
