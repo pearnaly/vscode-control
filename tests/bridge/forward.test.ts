@@ -36,7 +36,7 @@ describe('TOOL_TIMEOUT_MS', () => {
     for (const tool of TOOL_NAMES) expect(TOOL_TIMEOUT_MS[tool], tool).toBeGreaterThan(0);
   });
 
-  it('gives quick tools 5 s, layout changes and open_file (queued behind them) 30 s, close_tabs the longest (a save prompt is modal)', () => {
+  it('gives quick tools 5 s, layout changes and open_file 30 s, open_chat 45 s (a long call may be queued ahead), close_tabs the longest (a save prompt is modal)', () => {
     expect(TOOL_TIMEOUT_MS).toEqual({
       open_file: 30_000,
       reveal_in_explorer: 5000,
@@ -45,6 +45,7 @@ describe('TOOL_TIMEOUT_MS', () => {
       reorder_tabs: 30_000,
       pin_tabs: 30_000,
       close_tabs: 120_000,
+      open_chat: 45_000,
     });
     const longest = Math.max(...Object.values(TOOL_TIMEOUT_MS));
     expect(Object.entries(TOOL_TIMEOUT_MS).filter(([, ms]) => ms === longest).map(([tool]) => tool)).toEqual(['close_tabs']);

@@ -41,13 +41,14 @@ async function connect(): Promise<{ client: Client; calls: CallRequest[] }> {
 }
 
 describe('buildServer', () => {
-  it('lists all seven tools with their descriptions', async () => {
+  it('lists all eight tools with their descriptions', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'close_tabs',
       'list_tabs',
       'move_tabs',
+      'open_chat',
       'open_file',
       'pin_tabs',
       'reorder_tabs',
@@ -130,7 +131,7 @@ describe('buildServer', () => {
   it('publishes strict input schemas (additionalProperties: false) for every tool', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(7);
+    expect(tools).toHaveLength(8);
     for (const tool of tools) {
       expect(tool.inputSchema.additionalProperties, tool.name).toBe(false);
     }
@@ -157,10 +158,37 @@ describe('buildServer', () => {
     ]);
   });
 
+  it('describes open_chat: prompt never sent, tell the user, reopen by id or title, close with close_tabs', async () => {
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const description = tools.find((t) => t.name === 'open_chat')?.description ?? '';
+    expect(description).toContain('The prompt is never sent: the user reviews it and presses Enter');
+    expect(description).toContain('Always tell the user what you opened and with which prompt.');
+    expect(description).toContain('session id');
+    expect(description).toContain('lists them with their session ids');
+    expect(description).toContain('close it later with close_tabs');
+    expect(SERVER_INSTRUCTIONS).toContain('open_chat');
+    expect(SERVER_INSTRUCTIONS).toContain('The prompt is only pre-filled, never sent; always tell the user what you opened and with which prompt.');
+    expect(SERVER_INSTRUCTIONS).toContain('Close chats with close_tabs; never the chat you run in (thisChat) unless asked.');
+    expect(tools.find((t) => t.name === 'list_tabs')?.description).toContain('openedByClaude = opened by open_file or open_chat');
+  });
+
+  it('forwards open_chat, also without arguments', async () => {
+    const { client, calls } = await connect();
+    const args = { prompt: 'Review the parser', group: 'new-right', focus: false };
+    expect((await client.callTool({ name: 'open_chat', arguments: args })).isError).toBeFalsy();
+    expect((await client.callTool({ name: 'open_chat', arguments: {} })).isError).toBeFalsy();
+    expect(calls).toEqual([
+      { tool: 'open_chat', args },
+      { tool: 'open_chat', args: {} },
+    ]);
+  });
+
   it.each([
     ['open_file', { path: file, lines: 3 }],
     ['reveal_in_explorer', { path: file, focused: true }],
     ['move_tabs', { tabs: ['t1'], to: { group: 1 }, extra: 1 }],
+    ['open_chat', { prompt: 'x', name: 'My chat' }],
   ])('%s rejects unknown keys instead of dropping them', async (name, args) => {
     const { client, calls } = await connect();
     // Depending on the SDK version a validation failure is an isError result or a rejected call; both count.

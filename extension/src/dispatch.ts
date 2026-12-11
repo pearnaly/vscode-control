@@ -1,7 +1,8 @@
 import * as path from 'node:path';
 import type * as vscode from 'vscode';
 import { outsideWorkspaceUncError } from '../../shared/paths';
-import { formatZodError, TOOL_ARGS, type CallRequest, type CallResponse } from '../../shared/protocol';
+import { formatZodError, TOOL_ARGS, type CallRequest, type CallResponse, type ToolName } from '../../shared/protocol';
+import { openChat } from './chat/openChat';
 import { openFile } from './openFile';
 import { revealInExplorer } from './revealInExplorer';
 import type { TabRegistry } from './tabs/tabRegistry';
@@ -64,6 +65,11 @@ async function run(req: CallRequest, ctx: DispatchContext, signal: AbortSignal |
       if (!args.success) return invalid(args.error);
       return { ok: true, text: await ctx.tabs.pin(args.data, signal) };
     }
+    case 'open_chat': {
+      const args = TOOL_ARGS.open_chat.safeParse(req.args ?? {});
+      if (!args.success) return invalid(args.error);
+      return { ok: true, text: await openChat(args.data, ctx.registry, ctx.tabs, signal) };
+    }
     default: {
       const unhandled: never = req.tool;
       throw new Error(`Unknown tool: ${String(unhandled)}`);
@@ -71,10 +77,18 @@ async function run(req: CallRequest, ctx: DispatchContext, signal: AbortSignal |
   }
 }
 
-/** What the log line names: the path, else the tab references, else the group. */
-function subjectOf(args: unknown): string {
+/** What the log line names: the path, else the tab references, else the group; for open_chat the session or "new chat". */
+function subjectOf(tool: ToolName, args: unknown): string {
+  const a = (typeof args === 'object' && args !== null ? args : {}) as {
+    path?: unknown;
+    tabs?: unknown;
+    order?: unknown;
+    group?: unknown;
+    groups?: unknown;
+    session?: unknown;
+  };
+  if (tool === 'open_chat') return typeof a.session === 'string' ? `session ${JSON.stringify(a.session.slice(0, 100))}` : 'new chat';
   if (typeof args !== 'object' || args === null) return '(no arguments)';
-  const a = args as { path?: unknown; tabs?: unknown; order?: unknown; group?: unknown; groups?: unknown };
   if (typeof a.path === 'string') return a.path;
   for (const list of [a.tabs, a.order, a.groups]) if (Array.isArray(list)) return list.map(String).join(',');
   if (typeof a.group === 'number') return `group ${a.group}`;
@@ -93,6 +107,6 @@ export async function dispatch(req: CallRequest, ctx: DispatchContext, signal?: 
     res = { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   const outcome = res.ok ? 'ok' : `failed: ${res.error.split('\n')[0]}`;
-  ctx.log.appendLine(`${new Date().toISOString()} ${req.tool} ${subjectOf(req.args)} ${outcome}`);
+  ctx.log.appendLine(`${new Date().toISOString()} ${req.tool} ${subjectOf(req.tool, req.args)} ${outcome}`);
   return res;
 }

@@ -11,6 +11,7 @@ export const TOOL_NAMES = [
   'reorder_tabs',
   'close_tabs',
   'pin_tabs',
+  'open_chat',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
@@ -44,6 +45,12 @@ const groupNumber = z
   .min(1, { error: GROUP_MESSAGE })
   .max(9, { error: GROUP_MESSAGE });
 
+/** Where open_file and open_chat open; resolved by resolveTarget (extension/src/layout.ts). */
+const groupPlacement = z.union(
+  [z.literal('beside'), z.literal('active'), z.enum(NEW_GROUP_PLACEMENTS), groupNumber],
+  { error: GROUP_MESSAGE },
+);
+
 /** Raw shape for open_file; the MCP SDK turns it into the tool's JSON schema. */
 export const openFileShape = {
   path: absolutePath.describe('Absolute path of an existing file (on Windows C:\\… or \\\\server\\share\\…).'),
@@ -59,8 +66,7 @@ export const openFileShape = {
   endColumn: z
     .number().int().min(1).optional()
     .describe('1-based column of the last selected character, inclusive, in UTF-16 code units (default: end of endLine). Requires endLine (use endLine = line for one line).'),
-  group: z
-    .union([z.literal('beside'), z.literal('active'), z.enum(NEW_GROUP_PLACEMENTS), groupNumber], { error: GROUP_MESSAGE })
+  group: groupPlacement
     .optional()
     .describe(
       '"beside" (default): next to the Claude chat — the nearest other group not showing a chat, else the nearest other group, else a new group right of the chat; VS Code\'s own "beside" when there is no visible chat tab. "active": the active group. "new-left", "new-right", "new-above", "new-below": a new group on that side of the chat\'s group, or of the active group when there is no visible chat tab. 1-9: that group (numbers as in list_tabs).',
@@ -115,6 +121,8 @@ export type RevealArgs = z.infer<typeof revealArgs>;
 
 /** The id of a tab as list_tabs reports it ("t12"). */
 export const TAB_ID = /^t\d+$/;
+/** A Claude Code session id: a UUID, in any case (Claude Code writes lowercase). */
+export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TAB_REF_MESSAGE =
   process.platform === 'win32'
     ? 'must be a tab id from list_tabs (like "t12") or an absolute Windows path like C:\\dir\\file (not /c/dir/file)'
@@ -185,6 +193,37 @@ export const pinTabsShape = {
 export const pinTabsArgs = z.object(pinTabsShape).strict();
 export type PinTabsArgs = z.infer<typeof pinTabsArgs>;
 
+/** open_chat limits: the prompt pre-filled into the chat, and the session id or title searched for. */
+export const MAX_PROMPT_CHARS = 20_000;
+export const MAX_SESSION_CHARS = 200;
+
+/** Raw shape for open_chat; the MCP SDK turns it into the tool's JSON schema. */
+export const openChatShape = {
+  prompt: z
+    .string()
+    .max(MAX_PROMPT_CHARS, { error: `must be at most ${MAX_PROMPT_CHARS} characters` })
+    .optional()
+    .describe("Text pre-filled into the chat's input box. Never sent: the user reviews it and presses Enter."),
+  session: z
+    .string()
+    .max(MAX_SESSION_CHARS, { error: `must be at most ${MAX_SESSION_CHARS} characters` })
+    .refine((s) => s.trim() !== '', { error: 'must not be empty' })
+    .optional()
+    .describe(
+      "Reopen an earlier conversation instead of starting a new one: its session id (a UUID), or its title or a unique part of it (case-insensitive). Only conversations of this window's workspace folders are found.",
+    ),
+  group: groupPlacement
+    .optional()
+    .describe(
+      'Where the chat tab opens, as for open_file: "beside" (default), "active", "new-left", "new-right", "new-above", "new-below", or a group number 1-9 from list_tabs. A conversation that is already open stays where it is.',
+    ),
+  focus: z
+    .boolean().optional()
+    .describe("false (default): the keyboard focus goes back to the chat tab that had it (not when the opened chat lands in that chat's own group; a chat in the side bar or a terminal loses it to the new chat). true: the cursor goes into the opened chat's input box. The opened chat then counts as thisChat in list_tabs."),
+};
+export const openChatArgs = z.object(openChatShape).strict();
+export type OpenChatArgs = z.infer<typeof openChatArgs>;
+
 /** Full validation per tool (cross-field rules included); the bridge and the extension both use it. */
 export const TOOL_ARGS = {
   open_file: openFileArgs,
@@ -194,6 +233,7 @@ export const TOOL_ARGS = {
   reorder_tabs: reorderTabsArgs,
   close_tabs: closeTabsArgs,
   pin_tabs: pinTabsArgs,
+  open_chat: openChatArgs,
 } as const satisfies Record<ToolName, z.ZodType>;
 
 /** Body of POST /call (bridge → extension). Args are validated again by the extension. */

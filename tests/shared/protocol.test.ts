@@ -2,6 +2,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_PROMPT_CHARS,
+  SESSION_ID,
   TAB_ID,
   TOOL_ARGS,
   TOOL_NAMES,
@@ -13,6 +15,7 @@ import {
   formatZodError,
   listTabsArgs,
   moveTabsArgs,
+  openChatArgs,
   openFileArgs,
   openFileObject,
   openFileShape,
@@ -326,5 +329,59 @@ describe('formatZodError', () => {
 
   it('prefixes a root-level issue with "arguments: "', () => {
     expect(errorText({ path: file, lines: 3 })).toBe('arguments: Unrecognized key: "lines"');
+  });
+});
+
+describe('SESSION_ID', () => {
+  it('matches a UUID in any case and nothing else', () => {
+    expect(SESSION_ID.test('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).toBe(true);
+    expect(SESSION_ID.test('AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA')).toBe(true);
+    expect(SESSION_ID.test('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa')).toBe(false);
+    expect(SESSION_ID.test(' aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).toBe(false);
+    expect(SESSION_ID.test('Parser rewrite')).toBe(false);
+  });
+});
+
+describe('openChatArgs', () => {
+  const err = (input: unknown): string => {
+    const r = openChatArgs.safeParse(input);
+    if (r.success) throw new Error('expected a validation error');
+    return formatZodError(r.error);
+  };
+
+  it('accepts no arguments (a new, empty chat)', () => {
+    expect(openChatArgs.safeParse({}).success).toBe(true);
+  });
+
+  it('accepts all arguments', () => {
+    const r = openChatArgs.safeParse({ prompt: 'Review the parser', session: 'Parser', group: 'new-right', focus: true });
+    expect(r.success).toBe(true);
+  });
+
+  it.each(['beside', 'active', 'new-left', 'new-right', 'new-above', 'new-below', 1, 9])('accepts group %s', (group) => {
+    expect(openChatArgs.safeParse({ group }).success).toBe(true);
+  });
+
+  it('rejects a bad group with the same message as open_file', () => {
+    expect(err({ group: 0 })).toBe(
+      'group: must be "beside", "active", "new-left", "new-right", "new-above", "new-below" or an integer 1-9',
+    );
+  });
+
+  it('accepts a prompt of 20 000 characters and rejects a longer one', () => {
+    expect(MAX_PROMPT_CHARS).toBe(20_000);
+    expect(openChatArgs.safeParse({ prompt: 'x'.repeat(MAX_PROMPT_CHARS) }).success).toBe(true);
+    expect(err({ prompt: 'x'.repeat(MAX_PROMPT_CHARS + 1) })).toBe('prompt: must be at most 20000 characters');
+  });
+
+  it('rejects a session over 200 characters, and an empty or blank one', () => {
+    expect(openChatArgs.safeParse({ session: 'x'.repeat(200) }).success).toBe(true);
+    expect(err({ session: 'x'.repeat(201) })).toBe('session: must be at most 200 characters');
+    expect(err({ session: '' })).toBe('session: must not be empty');
+    expect(err({ session: '   ' })).toBe('session: must not be empty');
+  });
+
+  it('rejects unknown keys (there is no name: Claude Code cannot name a chat from outside)', () => {
+    expect(err({ prompt: 'x', name: 'My chat' })).toMatch(/Unrecognized key/);
   });
 });

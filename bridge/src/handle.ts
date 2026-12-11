@@ -43,7 +43,7 @@ function result(text: string, isError = false): CallToolResult {
 
 /** Validates the arguments, picks the window, forwards the call and turns the answer into an MCP result. */
 export async function handleTool(tool: ToolName, rawArgs: unknown, deps: HandleDeps): Promise<CallToolResult> {
-  // Widened to one schema type: calling safeParse on the union of seven schema types does not type-check.
+  // Widened to one schema type: calling safeParse on the union of the tools' schema types does not type-check.
   const schema: ZodType = TOOL_ARGS[tool];
   const parsed = schema.safeParse(rawArgs ?? {});
   if (!parsed.success) return result(`Invalid arguments: ${formatZodError(parsed.error)}`, true);

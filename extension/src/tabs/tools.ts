@@ -49,8 +49,11 @@ export class TabTools {
     return result.tabs.map((t) => this.registry.findById(t.id)!);
   }
 
-  /** The summary plus the layout, which gets what is left of the budget so the whole answer stays within it. */
-  private answer(summary: string): string {
+  /**
+   * The summary plus the layout, which gets what is left of the budget so the whole answer stays within it. Also
+   * used by open_chat.
+   */
+  answer(summary: string): string {
     return `${summary}\n${this.list(Math.max(2000, DEFAULT_MAX_CHARS - summary.length - 1))}`;
   }
 

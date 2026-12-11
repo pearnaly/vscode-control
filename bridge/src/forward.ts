@@ -10,6 +10,8 @@ import {
  * How long the bridge waits for a window, per tool. Layout changes run one at a time in the extension and take
  * several VS Code commands each; open_file runs in the same queue, so it can wait behind one; closing can wait for
  * a modal save prompt that the user answers. A call still queued when the bridge gives up is not started.
+ * open_chat gets 45 s: one worst-case call (a reopen that waits for quiet tabs, then a focus guard) takes about 16 s,
+ * and another can be queued ahead of it.
  */
 export const TOOL_TIMEOUT_MS: Record<ToolName, number> = {
   open_file: 30_000,
@@ -19,6 +21,7 @@ export const TOOL_TIMEOUT_MS: Record<ToolName, number> = {
   reorder_tabs: 30_000,
   pin_tabs: 30_000,
   close_tabs: 120_000,
+  open_chat: 45_000,
 };
 
 /**

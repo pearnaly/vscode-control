@@ -3,9 +3,10 @@
  * when it decides whether these tools are of use at all.
  */
 export const SERVER_INSTRUCTIONS = [
-  "Tools for the user's VS Code window: open_file (beside the chat, optional selection, or in a new group), reveal_in_explorer, and tab management: list_tabs, move_tabs, reorder_tabs, close_tabs, pin_tabs.",
+  "Tools for the user's VS Code window: open_file (beside the chat, optional selection, or in a new group), reveal_in_explorer, open_chat (a new Claude Code chat with a pre-filled prompt, or an earlier conversation again), and tab management: list_tabs, move_tabs, reorder_tabs, close_tabs, pin_tabs.",
   'open_file: when the user asks to see code, for a walkthrough of an implementation (focus false, block selected), or to let the user type a secret into a file that is neither committed nor synced (focus true, placeholder selected; wait for "done"; never reopen it with a selection). Never for PDFs or other binary files: open_file refuses binary files.',
   'Tabs: rearrange on request (group tabs by topic, sort by age, split, close groups …) and on your own when it helps (e.g. open a walkthrough\'s files in their own group with group "new-right", close the tabs you opened when done). Call list_tabs first; ids change when tabs move, so use the layout each tab tool answers with. If list_tabs shows no thisChat (the chat is not an editor tab), rearrange tabs only on request. Any tab can be closed, Claude chats included (VS Code asks the user to save unsaved files). Never close the chat you run in (thisChat) unless asked.',
+  'open_chat: on request and on your own whenever it helps (e.g. a separate topic, or parallel sub-tasks with one prepared prompt each). The prompt is only pre-filled, never sent; always tell the user what you opened and with which prompt. Reopen an earlier conversation by session id or title. Close chats with close_tabs; never the chat you run in (thisChat) unless asked.',
   'On your own initiative open files only sparingly: at most the main file of a finished task.',
 ].join('\n');
 
@@ -28,7 +29,7 @@ export const REVEAL_DESCRIPTION = [
 export const LIST_TABS_DESCRIPTION = [
   "List the editor groups and tabs of the user's VS Code window as JSON: per group its number and whether it is active;",
   'per tab an id (for move_tabs, reorder_tabs, close_tabs, pin_tabs), kind (file, diff, claude-chat, webview, notebook, terminal, custom, other), label, path for files,',
-  'the flags that are true (unsaved, pinned, preview, visible = in front in its group, openedByClaude = opened by open_file, thisChat = probably the chat you are running in) and, when known, openedAt and lastUsedAt.',
+  'the flags that are true (unsaved, pinned, preview, visible = in front in its group, openedByClaude = opened by open_file or open_chat, thisChat = probably the chat you are running in) and, when known, openedAt and lastUsedAt.',
   'A very long layout is shortened to fit: times are left out first, then tabs at the end of the biggest groups ("omitted": n per group), then long labels.',
   'Call it before rearranging tabs. Ids can change when tabs move; every tab tool answers with the updated layout.',
 ].join(' ');
@@ -51,3 +52,12 @@ export const CLOSE_TABS_DESCRIPTION = [
 
 export const PIN_TABS_DESCRIPTION =
   'Pin or unpin tabs. A path pins every tab of that file (copies in other groups, its diff); use tab ids to pin one copy. Answers with the updated layout.';
+
+export const OPEN_CHAT_DESCRIPTION = [
+  "Open a Claude Code chat as an editor tab in the user's VS Code window: a new chat, optionally with a prompt pre-filled in its input box, or an earlier conversation again (session: its session id, or its title or a unique part of it, case-insensitive).",
+  'The prompt is never sent: the user reviews it and presses Enter. A new chat cannot be named; Claude Code titles it after the first exchange. Always tell the user what you opened and with which prompt.',
+  'Use it on request and on your own when it helps, e.g. to move a separate topic into its own chat or to prepare parallel sub-tasks, one chat each.',
+  "Reopening: a title that matches several conversations opens nothing and lists them with their session ids; call again with the id. Only conversations of this window's workspace folders are found. A conversation that is already open is brought to the front where it is (another group, or the side bar), and a prompt is then not pre-filled.",
+  'Placement (group) as for open_file: "beside" (default), "active", "new-left"/"new-right"/"new-above"/"new-below", or a group number from list_tabs. focus false (default) gives the keyboard focus back to the chat tab it was in; true leaves the cursor in the opened chat, which then counts as thisChat.',
+  "Answers with a summary (with the chat's tab id) and the updated layout; close it later with close_tabs.",
+].join(' ');

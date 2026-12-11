@@ -12,6 +12,8 @@ MCP tools that let Claude Code act in the VS Code window it runs in:
 - `reorder_tabs` — set the order of the tabs in one group.
 - `close_tabs` — close tabs or whole groups.
 - `pin_tabs` — pin or unpin tabs.
+- `open_chat` — open a new Claude Code chat tab with a prompt pre-filled (never sent), or an earlier conversation
+  again, found by session id or title.
 
 It consists of a VS Code extension (`extension/`) and a stdio MCP bridge (`bridge/`) that Claude Code starts.
 Both are built from this repository.
@@ -40,7 +42,8 @@ see Security): both run on Windows only.
 "Beside the chat" finds the chat through the Claude Code chat tab's internal view type, `claudeVSCodePanel`. That
 name is not a public interface and may change; if it does, `open_file` falls back to VS Code's own "beside", the
 `new-*` placements and `move_tabs` with a new group count from the active group instead, and `list_tabs` no longer
-marks any tab as `thisChat`.
+marks any tab as `thisChat`. `open_chat` would then not see the chats it opens and would report a new chat as not
+opened.
 
 ## How it works
 
@@ -118,6 +121,9 @@ Manual checklist (after install):
 4. `reveal_in_explorer` with `focus: true` → focus stays in the Explorer.
 5. Two windows open → calls act in the window running the Claude session.
 6. Claude in an external or the integrated terminal → result says `[window chosen by folder match]` or `[window chosen by last focus]`.
+7. `open_chat` with a `prompt` → a new chat tab opens beside the chat with the prompt in its input box, not sent; the
+   cursor stays in your chat.
+8. `open_chat` with `session` set to a title → that conversation opens, or comes to the front if it is already open.
 
 ## How Claude is told to use it
 
@@ -145,6 +151,10 @@ encode a usage policy:
   initiative it closes only tabs it opened itself (`openedByClaude`). When `list_tabs` shows no `thisChat` (the chat
   is not an editor tab), it rearranges tabs only when you ask, because tab operations would take the keyboard focus
   out of the chat (see Limitations).
+- **Chats:** Claude opens a new chat with `open_chat` when you ask and on its own when it helps (a separate topic,
+  parallel sub-tasks with one prepared prompt each). The prompt is only pre-filled: nothing runs before you press
+  Enter, and Claude tells you what it opened and with which prompt. It reopens earlier conversations by session id or
+  title, and closes chats with `close_tabs`, never its own unless you ask.
 
 ## Tabs and groups
 
@@ -189,21 +199,54 @@ encode a usage policy:
 - "Nearest group" follows VS Code's group numbering, which is grid order, not screen distance: in a 2×2 grid the
   group picked next to the chat can be the diagonal one. Pass a group number to choose exactly.
 
+## Chats
+
+- `open_chat` opens a Claude Code chat as an editor tab through Claude Code's own command `claude-vscode.editor.open`
+  (tested with Claude Code 2.1.341 to 2.1.345). Without `session` it is a new chat; `prompt` (up to 20 000
+  characters) is put into its input box and never sent. Claude Code titles a new chat itself after the first exchange;
+  a chat cannot be named from outside.
+- `session` reopens an earlier conversation: a session id (a UUID), or a title, compared case-insensitively: the
+  conversations whose title equals it, else those whose title contains it. Exactly one must match; otherwise nothing
+  is opened and the answer lists up to 10 candidates (title, last activity, session id), the most recent first.
+- Titles come from Claude Code's transcripts, `<config>/projects/<folder>/<session id>.jsonl`: `<config>` is
+  `CLAUDE_CONFIG_DIR` or `~/.claude`, and `<folder>` is the workspace folder's path with every character other than
+  a letter or digit replaced by `-`. Only the last 256 KB of each transcript are read, and only its title entries are
+  used (a title you set wins over Claude Code's own).
+- A conversation that is already open is brought to the front where it is (another group, or the Claude side bar);
+  a prompt is then not pre-filled, and Claude Code tells you so.
+- `group` and `focus` work as for `open_file`. A group number that does not exist is refused (`open_file` opens a
+  new group instead). A chat this call opened is marked `openedByClaude`; the answer names its tab id and shows the
+  updated layout. Close a chat with `close_tabs`.
+- After the command the extension waits up to 5 s for the chat tab to appear (or, when reopening, to come to the
+  front). When reopening it also waits until the tabs have been quiet for 1.5 s (at most 6 s), because Claude Code
+  may first try to bring a restored tab to the front and open a new one only when that fails. If no new chat
+  appears, a group created for it is closed again. A new chat then fails with "Claude Code did not open the chat"
+  (likely a changed command after a Claude Code update); a reopen reports that no tab was opened (the conversation is
+  probably already in front or in the Claude side bar).
+- With `focus: false` the keyboard focus goes back to the chat tab that had it, and for 3 s the extension gives it
+  back again if the new chat takes it late (VS Code focuses a new chat once its page has loaded, which can take a
+  moment after a window start). So the answer normally takes 3 to 6 s, at most about 16 s. With `focus: true` the
+  cursor stays in the opened chat, and that chat counts as used, so it becomes `thisChat`.
+
 ## Security
 
 - **Local only.** The extension's HTTP server listens on `127.0.0.1` on a random free port. It answers only
-  `POST /call`, everything else gets 404, and request bodies over 64 KB are refused.
+  `POST /call`, everything else gets 404, and request bodies over 256 KB are refused.
 - **A token per window.** Each activation of the extension generates a 32-byte random token. A request without the
   matching `Authorization: Bearer` header gets 401 before its body is read; the comparison is constant-time.
 - **Discovery files stay in your user profile.** `~/.vscode-control/windows/<pid>.json` holds the port and token. On
   macOS and Linux the directory is created with mode 0700 and the files with 0600; on Windows the user-profile ACL
   protects them. The extension deletes its file when the window closes, and the bridge deletes the files of dead
   processes.
-- **Fixed operations.** The server accepts only these seven tools (`open_file`, `reveal_in_explorer`, `list_tabs`,
-  `move_tabs`, `reorder_tabs`, `close_tabs`, `pin_tabs`), with strictly validated arguments. The extension executes
-  no command line and starts no process. Internally it runs a fixed list of VS Code layout commands (reveal in the
-  Explorer, focus a group, new group left/right/above/below, move the active editor, open the editor at an index, pin,
-  unpin), never one chosen by the caller.
+- **Fixed operations.** The server accepts only these eight tools (`open_file`, `reveal_in_explorer`, `list_tabs`,
+  `move_tabs`, `reorder_tabs`, `close_tabs`, `pin_tabs`, `open_chat`), with strictly validated arguments. The
+  extension executes no command line and starts no process. Internally it runs a fixed list of VS Code layout
+  commands (reveal in the Explorer, focus a group, new group left/right/above/below, move the active editor, open the
+  editor at an index, pin, unpin) and Claude Code's `claude-vscode.editor.open`, never one chosen by the caller.
+- **Chats.** `open_chat` never sends a prompt; you see it in the input box and decide. It reads only the tails of the
+  transcripts of the window's workspace folders, on this machine, and only titles, session ids and modification times
+  leave the parser. A session id must be a UUID; the prompt is capped at 20 000 characters and the `session` argument
+  at 200.
 - **Closing tabs.** `close_tabs` can discard unsaved work only through VS Code's own save prompt, which you answer;
   a cancelled prompt keeps the tab open. `list_tabs` names every open tab of the window (label and, for files, path),
   never its content.
@@ -242,10 +285,10 @@ encode a usage policy:
   listening port and discovery file).
 - "Token rejected": reload that window.
 - "did not answer within … s (the action may still complete)": the bridge waits 5 s for `reveal_in_explorer` and
-  `list_tabs`, 30 s for `open_file`, `move_tabs`, `reorder_tabs` and `pin_tabs`, and 120 s for `close_tabs`, whose
-  save prompt waits for you. Layout changes and `open_file` run one at a time, so a call can also wait for the one
-  before it. A call that is still waiting for its turn when the bridge gives up is not started; one that has started
-  runs to its end. Check the result with `list_tabs`.
+  `list_tabs`, 30 s for `open_file`, `move_tabs`, `reorder_tabs` and `pin_tabs`, 45 s for `open_chat`, and 120 s for
+  `close_tabs`, whose save prompt waits for you. Layout changes, `open_file` and `open_chat` run one at a time, so a
+  call can also wait for the one before it. A call that is still waiting for its turn when the bridge gives up is not
+  started; one that has started runs to its end. Check the result with `list_tabs`.
 - "Could not reach" the session's own window: the extension there is not answering; reload that window (this also
   restarts the Claude sessions running in it).
 - Wrong window: look at the `[window chosen by …]` suffix; the discovery files in `~/.vscode-control/windows/`
@@ -282,6 +325,18 @@ encode a usage policy:
   with the file, and the focus is not restored there.
 - When the chat is not an editor tab (side bar or terminal), tab operations that bring tabs to the front (moving,
   reordering, pinning, a new group) leave the keyboard focus in the editor area; click back into the chat.
+- `open_chat` cannot name a chat or send its prompt: Claude Code allows neither from outside.
+- `open_chat` finds only conversations of the window's workspace folders. A conversation started in a subfolder is
+  stored under another folder name and is not found (Claude Code's own list in this window does not show it either);
+  nor are those of a folder whose path is so long that Claude Code shortens its transcript folder name. A
+  conversation without a title can be reopened only by its session id.
+- `open_chat` relies on the arguments of Claude Code's `claude-vscode.editor.open`, which are not a public
+  interface. If an update changes them, a new chat fails with a clear error and a reopen reports that no tab was
+  opened; the links `vscode://anthropic.claude-code/open?prompt=<text>` and `…/open?session=<id>` are the known
+  alternative.
+- When the chat runs in the side bar or a terminal, a chat opened by `open_chat` keeps the keyboard focus.
+- Clicking into a chat that `open_chat` has just opened (with `focus: false`) within 3 s moves the focus back to your
+  chat once.
 - Secrets: Claude Code shares the editor's selected text with the chat. After typing a secret, never select it, and
   Claude must never reopen that file with a selection.
 - Secrets: VS Code's Local History (on Windows `%APPDATA%\Code\User\History`, elsewhere the equivalent folder in

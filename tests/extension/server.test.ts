@@ -103,24 +103,24 @@ describe('startServer', () => {
     expect((r.body as { error: string }).error).toMatch(/^Bad request: tool:/);
   });
 
-  it('returns 413 for a body over 64 KB', async () => {
+  it('returns 413 for a body over 256 KB', async () => {
     server = await startServer(TOKEN, async () => ({ ok: true, text: '' }));
-    const r = await send(server.port, { body: JSON.stringify({ tool: 'open_file', args: 'x'.repeat(70 * 1024) }) });
+    const r = await send(server.port, { body: JSON.stringify({ tool: 'open_file', args: 'x'.repeat(300 * 1024) }) });
     expect(r).toEqual({ status: 413, body: { ok: false, error: 'Body too large' } });
   });
 
-  it('accepts a body of exactly 65,536 bytes and rejects one byte more with 413', async () => {
+  it('accepts a body of exactly 262,144 bytes and rejects one byte more with 413', async () => {
     const seen: CallRequest[] = [];
     server = await startServer(TOKEN, async (req) => {
       seen.push(req);
       return { ok: true, text: 'done' };
     });
 
-    const exact = await send(server.port, { body: bodyOfSize(65_536) });
+    const exact = await send(server.port, { body: bodyOfSize(262_144) });
     expect(exact).toEqual({ status: 200, body: { ok: true, text: 'done' } });
     expect(seen).toHaveLength(1);
 
-    const over = await send(server.port, { body: bodyOfSize(65_537) });
+    const over = await send(server.port, { body: bodyOfSize(262_145) });
     expect(over).toEqual({ status: 413, body: { ok: false, error: 'Body too large' } });
     expect(seen).toHaveLength(1);
   });

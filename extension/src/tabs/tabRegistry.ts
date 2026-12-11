@@ -238,10 +238,17 @@ export class TabRegistry implements vscode.Disposable {
     return lastUsedChatTab(this.snapshot(), (t) => this.ageView(t));
   }
 
-  /** Records that open_file created this tab. */
+  /** Records that open_file or open_chat created this tab. */
   markOpenedByClaude(tab: vscode.Tab): void {
     this.claudeTabs.add(tab);
     this.ages.openedByClaude(this.keyOf(tab));
+    this.scheduleSave();
+  }
+
+  /** Records `tab` as used now: a chat open_chat put the cursor into (typing in a webview fires no tab event). */
+  markUsed(tab: vscode.Tab): void {
+    this.lastUse.set(tab, Date.now());
+    this.ages.used(this.keyOf(tab));
     this.scheduleSave();
   }
 

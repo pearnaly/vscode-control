@@ -119,20 +119,29 @@ export async function activateTab(tab: vscode.Tab): Promise<void> {
 /**
  * Runs `fn`, then gives focus back to the tab that was active before (normally the Claude chat), but only when the
  * operation moved it: restoring focuses the editor area, which would take the keyboard focus from a chat in the side
- * bar or a terminal. Quiet: neither the operation's activations nor the final restore count as "last used".
+ * bar or a terminal. `restore` can veto that from `fn`'s result (open_chat: the opened chat is in the chat's own
+ * group, where restoring would hide it again); after a failure focus is always given back. Quiet: neither the
+ * operation's activations nor the final restore count as "last used".
  */
-export function withFocusRestored<T>(registry: TabRegistry, fn: () => Promise<T>): Promise<T> {
+export function withFocusRestored<T>(
+  registry: TabRegistry,
+  fn: () => Promise<T>,
+  restore: (result: T) => boolean = () => true,
+): Promise<T> {
   return registry.quietly(async () => {
     const beforeGroup = vscode.window.tabGroups.activeTabGroup;
     const before = beforeGroup.activeTab;
+    let giveBack = true;
     try {
-      return await fn();
+      const result = await fn();
+      giveBack = restore(result);
+      return result;
     } finally {
       const moved = vscode.window.tabGroups.activeTabGroup !== beforeGroup || beforeGroup.activeTab !== before;
       // The same Tab object if it is still open, else the copy it was moved to (a move to another group gives the
       // tab a new object), followed across several moves. Nothing when it was closed: never by key, so focus never
       // lands in another copy of the file or another chat of the same name.
-      const again = moved && before !== undefined ? registry.liveCopy(before) : undefined;
+      const again = giveBack && moved && before !== undefined ? registry.liveCopy(before) : undefined;
       if (again !== undefined) await activateTab(again).catch(() => undefined);
     }
   });

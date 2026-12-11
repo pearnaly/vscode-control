@@ -14,7 +14,8 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-const MAX_BODY_BYTES = 64 * 1024;
+// open_chat's prompt (up to 20 000 characters) can take over 100 KB as JSON (escaped control characters, non-ASCII).
+const MAX_BODY_BYTES = 256 * 1024;
 const MIN_TOKEN_LENGTH = 32;
 const REQUEST_TIMEOUT_MS = 10_000;
 

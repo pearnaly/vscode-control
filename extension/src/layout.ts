@@ -28,6 +28,7 @@ const NEW_PLACEMENT: Record<(typeof NEW_GROUP_PLACEMENTS)[number], Direction> = 
   'new-below': 'below',
 };
 
+/** The `group` argument of open_file; open_chat shares the same schema, so it takes the same values. */
 export type GroupArg = NonNullable<OpenFileArgs['group']>;
 
 export function isClaudeChatViewType(viewType: string): boolean {
@@ -43,7 +44,7 @@ function nearest(columns: readonly number[], chat: number): number | undefined {
 }
 
 /**
- * Where open_file opens.
+ * Where open_file and open_chat open.
  * - A number: that group. "active": the active group.
  * - "new-left" … "new-below": a new group on that side of the chat's group, else (no visible chat tab) of the
  *   active group (of: undefined).
@@ -51,8 +52,8 @@ function nearest(columns: readonly number[], chat: number): number | undefined {
  *   another chat is reused rather than creating one); only when the chat is alone, a new group right of it.
  *   VS Code's own Beside when there is no visible chat tab.
  *
- * `chat` is the chat's group: open_file passes list_tabs' thisChat group, so both agree on which chat it is. null,
- * or a number that is not a group in `groups`: there is no visible chat tab.
+ * `chat` is the chat's group: open_file and open_chat pass list_tabs' thisChat group, so all three agree on which
+ * chat it is. null, or a number that is not a group in `groups`: there is no visible chat tab.
  */
 export function resolveTarget(group: GroupArg, groups: readonly GroupInfo[], chat: number | null): Target {
   if (typeof group === 'number') return { kind: 'column', column: group };
